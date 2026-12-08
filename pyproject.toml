@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cleartextaudit"
+version = "1.0.0"
+description = "Find every service on the internal network that would accept a password in clear text — Telnet, rexec / rlogin / rsh, FTP without (or with optional) TLS, SMTP AUTH / POP3 / IMAP logins before STARTTLS, HTTP Basic and login forms on plain HTTP, LDAP simple binds without TLS — stopping before any credential is sent."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "BegdeBekir"}]
+keywords = ["pentest", "security", "network", "cleartext", "telnet", "ftp", "smtp", "pop3", "imap", "basic-auth", "ldap"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "Topic :: Security",
+    "Topic :: System :: Networking",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/BegdeBekir/CleartextAudit"
+Issues = "https://github.com/BegdeBekir/CleartextAudit/issues"
+
+[project.scripts]
+cleartextaudit = "cleartextaudit.cli:main"
+
+[tool.setuptools]
+packages = ["cleartextaudit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

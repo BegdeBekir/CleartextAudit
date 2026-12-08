@@ -1,0 +1,214 @@
+# CleartextAudit
+
+[![CI](https://github.com/BegdeBekir/CleartextAudit/actions/workflows/ci.yml/badge.svg)](https://github.com/BegdeBekir/CleartextAudit/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
+
+**Find every service on the internal network that would accept a password in clear text — Telnet, rexec / rlogin / rsh, FTP without (or with optional) TLS, SMTP AUTH / POP3 / IMAP logins before STARTTLS, HTTP Basic and login forms on plain HTTP, LDAP simple binds without TLS — stopping before any credential is sent.**
+
+Clear-text logins are what a sniffer, an ARP-spoofing laptop or a compromised switch port harvests first. Each
+check talks the service's own protocol up to the point where the server shows it would take a password — and stops:
+
+* **Telnet** — option negotiation answered politely (WONT / DO ECHO, SGA), text read until a prompt: a login
+  prompt is a clear-text login, a shell prompt without one is an open console.
+* **rexec / rlogin / rsh** (512 - 514) — listening is the finding: clear-text passwords or spoofable host trust.
+* **FTP** — FEAT / AUTH TLS; when TLS exists, `USER anonymous` tells whether the server still takes logins without it
+  (331) or requires TLS (530 / 534). PASS is never sent.
+* **SMTP** — AUTH PLAIN / LOGIN advertised in EHLO before STARTTLS.
+* **POP3** — CAPA: USER or SASL PLAIN / LOGIN without STLS (or before it); servers without CAPA default to USER/PASS.
+* **IMAP** — CAPABILITY without LOGINDISABLED before STARTTLS; PREAUTH greetings (an open mailbox).
+* **HTTP** — 401 with `WWW-Authenticate: Basic`, or a page with a password field, on plain HTTP and not redirected to
+  HTTPS. NTLM / Negotiate are not clear text and are not reported.
+* **LDAP** — an unauthenticated simple bind (a made-up DN, empty password) on port 389: servers that enforce TLS
+  answer strongerAuthRequired / confidentialityRequired; anything else means password binds work without TLS.
+
+Everything is built in; no third-party package.
+
+Step **33** of the internal network pentest toolkit — see [the full list](#the-toolkit).
+
+## What it finds
+
+| Check | Severity | What it means |
+|---|---|---|
+| `cleartext-telnet-shell` | critical | Telnet shell without login |
+| `cleartext-telnet` | high | Telnet enabled |
+| `cleartext-rservices` | high | rexec / rlogin / rsh listening |
+| `cleartext-imap-preauth` | high | IMAP PREAUTH (mailbox open without login) |
+| `cleartext-ftp` | medium | FTP without TLS |
+| `cleartext-smtp-auth` | medium | SMTP AUTH PLAIN / LOGIN before STARTTLS |
+| `cleartext-pop3` | medium / low | POP3 clear-text login (no STLS / STLS optional) |
+| `cleartext-imap` | medium / low | IMAP LOGIN allowed before TLS (no STARTTLS / STARTTLS optional) |
+| `cleartext-http-basic` | medium | HTTP Basic authentication over plain HTTP |
+| `cleartext-http-form` | medium | Password form served over plain HTTP |
+| `cleartext-ldap-simple-bind` | medium | LDAP simple binds accepted without TLS |
+| `cleartext-ftp-tls-optional` | low | FTP TLS available but not required |
+
+## How it works
+
+* The protocol comes from `--protocol`, the service name in `--from` results (so FTP on 2121 is still FTP), or the
+  port; unknown ports are treated as HTTP.
+* One short connection per service; closed ports cost one connect timeout (`--connect-timeout`, default 1.5 s).
+* What is sent: Telnet option replies and at most a CR LF; FTP `FEAT`, `AUTH TLS`, `USER anonymous`, `QUIT`; SMTP
+  `EHLO`, `QUIT`; POP3 `CAPA`, `QUIT`; IMAP `CAPABILITY`, `LOGOUT`; HTTP one `GET`; LDAP one unauthenticated bind.
+
+## Install
+
+Python 3.10 or newer.
+
+```bash
+pip install git+https://github.com/BegdeBekir/CleartextAudit
+```
+
+Or download the wheel from the [latest release](https://github.com/BegdeBekir/CleartextAudit/releases/latest) and `pip install` it. Without installing: `python -m cleartextaudit …` from a checkout.
+
+## Usage
+
+```bash
+# a subnet, default ports
+cleartextaudit 10.0.0.0/24
+
+# services from a port scan
+cleartextaudit --from scan.json -o cleartext.json -o cleartext.md
+
+# an FTP server on a custom port
+cleartextaudit 10.0.0.5:2121 --protocol ftp
+
+# a web application path
+cleartextaudit 10.0.0.8:8080 --path /admin/
+```
+
+Example output (from the [test lab](#tested-against)):
+
+```text
+HOST        PORT  PROTOCOL  CLEARTEXT LOGIN  DETAIL
+----------  ----  --------  ---------------  -----------------------------
+10.77.0.10  389   ldap      yes              simple bind result 49
+10.77.0.21  25    smtp      yes              AUTH LOGIN PLAIN
+10.77.0.21  110   pop3      yes              no STLS
+10.77.0.21  143   imap      yes              LOGIN allowed
+10.77.0.41  80    http      no               200 Intranet Portal
+10.77.0.50  21    ftp       yes              220 Welcome to LAB legacy FTP
+10.77.0.50  23    telnet    yes              prompt: login
+10.77.0.50  8081  http      yes              401
+
+SEVERITY  TARGET           FINDING
+--------  ---------------  ---------------------------------------------
+HIGH      10.77.0.50:23    Telnet enabled
+MEDIUM    10.77.0.10:389   LDAP simple binds accepted without TLS
+MEDIUM    10.77.0.21:25    SMTP AUTH LOGIN/PLAIN offered before STARTTLS
+MEDIUM    10.77.0.21:110   POP3 accepts clear-text logins (no STLS)
+MEDIUM    10.77.0.21:143   IMAP accepts clear-text logins (no STARTTLS)
+MEDIUM    10.77.0.50:21    FTP without TLS
+MEDIUM    10.77.0.50:8081  HTTP Basic authentication over plain HTTP
+```
+
+### Tool options
+
+| Option | Meaning |
+|---|---|
+| `-p, --ports` | ports for targets without one (default 21, 23, 25, 110, 143, 512 - 514, 587, 80, 8080, 8000, 8008, 8081, 8888, 389, 2323) |
+| `--protocol` | force telnet / ftp / smtp / pop3 / imap / rexec / rlogin / rsh / http / ldap |
+| `--path` | HTTP path to request (default /) |
+| `--connect-timeout` | TCP connect timeout (default 1.5 s) |
+
+### Common options
+
+Every tool in the toolkit shares these.
+
+| Option | Meaning |
+|---|---|
+| `TARGET …` | IPs, hostnames, CIDR (`10.0.0.0/24`), ranges (`10.0.0.1-50`) or `host:port` |
+| `-iL FILE` | read targets from a file, one per line (`-` = stdin) |
+| `--from JSON` | take targets from another tool's `-o results.json` (HostSweep, PortProbe, …) |
+| `--exclude LIST` | IPs / networks / names never to touch |
+| `--max-hosts N` | refuse to run on more hosts than this (default 65536) |
+| `-c N` / `--rate N` / `-t SEC` | parallelism, new connections per second, network timeout |
+| `-o FILE` | write `.json`, `.jsonl`, `.csv` or `.md` (repeatable) |
+| `--format json\|jsonl\|csv` | machine output on stdout instead of the table |
+| `--min-severity LEVEL` / `--findings-only` | filter what is shown |
+| `-q` / `--debug` / `--no-color` | quiet, per-host errors, plain output |
+
+## Output
+
+The table goes to stdout and progress to stderr, so `> file` keeps only results. With `-o` you get:
+
+- **`.json`** — everything: results, findings (check id, severity, evidence, remediation) and a severity summary. Other tools read it with `--from`.
+- **`.csv`** — the results table, safe to open in Excel (cells starting with `= + - @` are escaped).
+- **`.md`** — findings and results as Markdown tables, ready to paste into a report.
+- **`.jsonl`** — one result per line, for `jq` and log pipelines.
+
+## Chaining
+
+```bash
+portprobe 10.0.0.0/24 -o scan.json
+cleartextaudit --from scan.json -o cleartext.json
+cleartextsniff -i eth0 --duration 600     # what actually crosses the wire
+```
+
+## Safety
+
+No password is ever sent: FTP stops at USER, mail at the capability list, LDAP uses an unauthenticated bind with an empty password, HTTP is a single GET. Nothing is brute-forced.
+
+- Scope is explicit: nothing is scanned that is not on the command line, in `-iL` or in `--from`, and `--exclude` always wins.
+- `--rate`, `-c` and `-t` keep the load predictable on fragile networks.
+- Use it only on networks you are authorised to test.
+
+## Tested against
+
+A Docker lab (`10.77.0.0/24`) with a Samba AD domain controller, Samba file servers (SMB1 with signing off, and SMB3 with signing required), Redis, MongoDB, PostgreSQL, MySQL, Memcached, Apache 2.4.49, nginx 1.18 with TLS 1.0, Tomcat 8.5, a legacy host with vsftpd, telnet, SNMP and weak SSH, and xrdp — plus a real Windows 11 24H2 host. Tested against the legacy host (Telnet with option negotiation, vsftpd-style FTP without TLS, HTTP Basic on 8081), an Exim / Dovecot-like mail stub (AUTH before TLS, POP3 USER, IMAP without LOGINDISABLED), the Samba DC (simple bind processed on 389) and nginx / Tomcat pages that must not be reported.
+
+## The toolkit
+
+One tool per step of an internal network penetration test. Each one does one job, reads the previous one's JSON with `--from`, and writes findings with severity, evidence and remediation.
+
+| # | Tool | Finds |
+|---|---|---|
+| 1 | [HostSweep](https://github.com/BegdeBekir/HostSweep) | Live hosts, NetBIOS names, domain controllers, MAC vendors |
+| 2 | [PortProbe](https://github.com/BegdeBekir/PortProbe) | Open TCP/UDP ports with service, product and version |
+| 4 | [LegacyWindows](https://github.com/BegdeBekir/LegacyWindows) | End-of-life Windows (2000 … 2012 R2, old 10/11), SMBv1, MS17-010 |
+| 5 | [VersionHunter](https://github.com/BegdeBekir/VersionHunter) | End-of-life software and versions with known critical CVEs |
+| 6 | [SMBAudit](https://github.com/BegdeBekir/SMBAudit) | SMB signing, SMB1, null sessions, guest access, readable / writable shares |
+| 7 | [ShareSecrets](https://github.com/BegdeBekir/ShareSecrets) | Passwords, keys, vaults, unattend files and backups inside readable shares |
+| 8 | [GPPHunter](https://github.com/BegdeBekir/GPPHunter) | GPP cpassword (MS14-025) and passwords in logon scripts on SYSVOL / NETLOGON |
+| 9 | [LDAPAudit](https://github.com/BegdeBekir/LDAPAudit) | LDAP signing, LDAPS channel binding, anonymous search, cleartext binds |
+| 10 | [ADPosture](https://github.com/BegdeBekir/ADPosture) | AD password policy, krbtgt age, privileged groups, risky account flags, stale and EOL objects |
+| 11 | [KerberosAudit](https://github.com/BegdeBekir/KerberosAudit) | AS-REP roastable and Kerberoastable accounts, DES / RC4 on the KDC, accounts without AES keys |
+| 12 | [DelegationAudit](https://github.com/BegdeBekir/DelegationAudit) | Unconstrained, constrained (protocol transition) and resource-based delegation paths |
+| 13 | [ADCSAudit](https://github.com/BegdeBekir/ADCSAudit) | AD CS: ESC1, ESC2, ESC3, ESC4, ESC5, ESC8, ESC9, ESC13, ESC15 |
+| 14 | [LAPSAudit](https://github.com/BegdeBekir/LAPSAudit) | LAPS coverage, stopped rotation, who can read local admin passwords |
+| 15 | [MAQCheck](https://github.com/BegdeBekir/MAQCheck) | MachineAccountQuota, SeMachineAccountPrivilege, CreateChild ACEs, user-created computers |
+| 16 | [CoercionSurface](https://github.com/BegdeBekir/CoercionSurface) | PrinterBug, PetitPotam, DFSCoerce, ShadowCoerce, MS-EVEN, WebClient — detected, never triggered |
+| 17 | [ZeroLogonCheck](https://github.com/BegdeBekir/ZeroLogonCheck) | Non-destructive CVE-2020-1472 (ZeroLogon) test |
+| 18 | [RPCMap](https://github.com/BegdeBekir/RPCMap) | Anonymous RPC endpoint-mapper inventory with interface names, roles and attack surface |
+| 19 | [RelaySurface](https://github.com/BegdeBekir/RelaySurface) | NTLM relay targets: SMB signing, DC LDAP signing / LDAPS channel binding, HTTP(S) NTLM endpoints |
+| 20 | [RDPAudit](https://github.com/BegdeBekir/RDPAudit) | NLA, Standard RDP Security, TLS and certificate, OS build, BlueKeep-era hosts |
+| 21 | [WinRMAudit](https://github.com/BegdeBekir/WinRMAudit) | WinRM / OMI listeners: Basic and CredSSP auth, unauthenticated Identify, OMIGOD, OS build, certificate |
+| 22 | [WSUSAudit](https://github.com/BegdeBekir/WSUSAudit) | WSUS over HTTP, client update policy in Group Policy, user-proxy detection, CVE-2025-59287 surface |
+| 23 | [NameResAudit](https://github.com/BegdeBekir/NameResAudit) | LLMNR / NBT-NS / mDNS: passive capture of poisonable queries, responders per host, GPO check |
+| 24 | [WPADCheck](https://github.com/BegdeBekir/WPADCheck) | WPAD: wpad.<domain> in DNS and what it serves, PAC servers, LLMNR fall-through, DisableWpad policy |
+| 25 | [IPv6Audit](https://github.com/BegdeBekir/IPv6Audit) | Unmanaged IPv6: DHCPv6 clients with no DHCPv6 server (mitm6), router advertisements, DHCPv6 servers, IPv6 GPO |
+| 26 | [DNSAudit](https://github.com/BegdeBekir/DNSAudit) | DNS servers: zone transfer (AXFR), unsigned dynamic updates, open recursion, version / end-of-life BIND |
+| 27 | [DHCPAudit](https://github.com/BegdeBekir/DHCPAudit) | DHCP servers on the segment (rogue / multiple) and what they hand out: WPAD, DNS, WINS / node type, PXE |
+| 28 | [SNMPAudit](https://github.com/BegdeBekir/SNMPAudit) | Vendor-default SNMP communities, what they expose (Windows users, process command lines), writable communities, SNMPv3 engine |
+| 29 | [InfraAudit](https://github.com/BegdeBekir/InfraAudit) | Cisco Smart Install, device configs on TFTP, HSRP / VRRP without real authentication |
+| 30 | [IPMIAudit](https://github.com/BegdeBekir/IPMIAudit) | BMC / IPMI on UDP 623: cipher suite 0, IPMI 2.0 RAKP hash exposure, anonymous login, IPMI 1.5 weak auth |
+| 31 | [TLSAudit](https://github.com/BegdeBekir/TLSAudit) | TLS / SSL audit: SSLv2/v3, TLS 1.0/1.1, weak suites, weak DH, CRIME, renegotiation, fallback SCSV, certificates — direct and STARTTLS |
+| 32 | [SSHAudit](https://github.com/BegdeBekir/SSHAudit) | SSH server audit: weak algorithms, Terrapin, weak / DSA / cloned host keys, password and 'none' auth, CVEs |
+| 33 | **CleartextAudit** | Services that take passwords in clear text: Telnet, r-services, FTP, mail before STARTTLS, HTTP Basic / forms, LDAP simple bind |
+| 34 | [FTPAudit](https://github.com/BegdeBekir/FTPAudit) | FTP audit: anonymous access and what it exposes, writable folders, FTP bounce, mod_copy, backdoored / vulnerable versions |
+| 35 | [NFSAudit](https://github.com/BegdeBekir/NFSAudit) | NFS / ONC RPC audit: exports and who may mount them, root_squash, world-writable exports, exposed files, NIS, legacy RPC daemons |
+| 36 | [RemoteAccessAudit](https://github.com/BegdeBekir/RemoteAccessAudit) | Remote-control exposure: VNC without / with weak auth, open X11 displays, Radmin, Citrix, TeamViewer, AnyDesk, pcAnywhere, DameWare |
+| 37 | [SMTPAudit](https://github.com/BegdeBekir/SMTPAudit) | Mail server audit: open relay (no DATA ever sent), VRFY / EXPN / RCPT user enumeration, internal spoofing, STARTTLS, NTLM leak, CVEs |
+| 38 | [NTPAudit](https://github.com/BegdeBekir/NTPAudit) | NTP server audit: time source and clock offset, mode 6 READVAR, MONLIST amplification (CVE-2013-5211), ntpd CVEs |
+| 39 | [PrinterAudit](https://github.com/BegdeBekir/PrinterAudit) | Printer and print server audit: raw / PJL port and file system, IPP job and owner disclosure, CUPS admin and CVEs, LPD |
+| 40 | [DBExposure](https://github.com/BegdeBekir/DBExposure) | Database exposure: unauthenticated Redis / MongoDB / Elasticsearch / CouchDB / Cassandra / ClickHouse / InfluxDB / Memcached, PostgreSQL trust, missing TLS, SQL Server / Oracle versions |
+| 41 | [DevOpsExposure](https://github.com/BegdeBekir/DevOpsExposure) | DevOps exposure: open Docker API and registries, anonymous Kubernetes API / kubelet / etcd, Consul, Nomad, Vault, Jenkins, Jupyter, Portainer and more |
+| 42 | [MiddlewareExposure](https://github.com/BegdeBekir/MiddlewareExposure) | Middleware exposure: Tomcat manager and AJP (Ghostcat), JBoss invokers, WebLogic T3, Actuator / Jolokia, RMI, ActiveMQ, Kafka, MQTT, ZooKeeper, Solr, YARN, Spark, Flink |
+| 43 | [WebInventory](https://github.com/BegdeBekir/WebInventory) | Web inventory: status, title, server, technology, auth and favicon hash for every web port, plus versions / CVEs, NTLM name leak, WebDAV, TRACE, listings and .git / .env / server-status leaks |
+| 44 | [PanelHunter](https://github.com/BegdeBekir/PanelHunter) | Find management and admin web interfaces — BMCs, hypervisors, firewalls, network and storage devices, database admin tools, app-server managers, monitoring and remote-admin consoles — with version, login type, open and clear-text logins and known critical versions |
+| 45 | [DefaultLogin](https://github.com/BegdeBekir/DefaultLogin) | Opt-in check of documented vendor default credentials — Tomcat Manager, Jenkins, Grafana, Zabbix, SonarQube, Nexus, RabbitMQ, ActiveMQ, Elasticsearch, BMCs over Redfish, MySQL, PostgreSQL, SQL Server and Telnet devices — with hard caps on attempts |
+| 46 | [ACLAudit](https://github.com/BegdeBekir/ACLAudit) | Active Directory ACL attack paths — DCSync rights, control of the domain, AdminSDHolder, tier-0 groups / users / DCs, writable GPOs and gPLink, broad groups with control, non-admin owners and gMSA readers — marking the ones the audit account can use now |
+| 47 | [TrustAudit](https://github.com/BegdeBekir/TrustAudit) | Active Directory trusts and what crosses them — SID filtering, SID history over forest trusts, TGT delegation, selective authentication, RC4 trust keys, stale trusts, foreign principals in admin groups and SID-history backdoors |
+| 48 | [Pre2kAudit](https://github.com/BegdeBekir/Pre2kAudit) | Pre-Windows 2000 computer accounts whose password is their own name, computers still flagged PASSWD_NOTREQD, and the Pre-Windows 2000 Compatible Access group — with optional one-shot Kerberos verification |
+
+## License
+
+MIT — see [LICENSE](LICENSE).
