@@ -4,19 +4,21 @@ STARTTLS at all), HTTP Basic authentication and password forms on plain HTTP, an
 without TLS. Every check stops at the point where the server shows it would take a password — no credential is sent."""
 from __future__ import annotations
 
+import argparse
 import functools
 import re
 import socket
+import struct
 
 from . import __version__
 from . import _core as core
 
-DEFAULT_PORTS = [21, 23, 25, 110, 143, 512, 513, 514, 587, 80, 8080, 8000, 8008, 8081, 8888, 389, 2323]
+DEFAULT_PORTS = [21, 23, 25, 110, 143, 512, 513, 514, 587, 80, 8080, 8000, 8008, 8081, 8888, 389, 2323, 6379, 1883]
 PORT_PROTO = {21: "ftp", 23: "telnet", 2323: "telnet", 25: "smtp", 587: "smtp", 110: "pop3", 143: "imap", 512: "rexec", 513: "rlogin",
-              514: "rsh", 389: "ldap"}
+              514: "rsh", 389: "ldap", 6379: "redis", 1883: "mqtt"}
 SERVICE_PROTO = {"ftp": "ftp", "telnet": "telnet", "smtp": "smtp", "submission": "smtp", "pop3": "pop3", "imap": "imap", "exec": "rexec",
                  "rexec": "rexec", "login": "rlogin", "rlogin": "rlogin", "shell": "rsh", "rsh": "rsh", "http": "http", "http-alt": "http",
-                 "http-proxy": "http", "ldap": "ldap"}
+                 "http-proxy": "http", "ldap": "ldap", "redis": "redis", "mqtt": "mqtt"}
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
 LOGIN_PROMPT = re.compile(rb"(login|username|user name|user)\s*:\s*$|password\s*:\s*$", re.I)
 SHELL_PROMPT = re.compile(rb"(^|\n)[^\n]{0,60}[#>$%]\s*$")
@@ -271,7 +273,14 @@ def http(host, port, timeout, path="/"):
     auth = [v for v in hdrs.get("www-authenticate", [])]
     loc = (hdrs.get("location") or [""])[0]
     title = re.search(rb"<title[^>]*>(.*?)</title>", body, re.I | re.S)
-    return {"status": status, "auth": auth, "location": loc, "password_form": bool(PASSWORD_INPUT.search(body)),
+    form_action = ""
+    pw = PASSWORD_INPUT.search(body)
+    if pw:
+        forms = list(re.finditer(rb"<form\b[^>]*>", body[:pw.start()], re.I))
+        if forms:
+            m = re.search(rb"action\s*=\s*[\"']?([^\"'\s>]+)", forms[-1].group(0), re.I)
+            form_action = m.group(1).decode("latin-1") if m else ""
+    return {"status": status, "auth": auth, "location": loc, "password_form": bool(pw), "form_action": form_action,
             "title": title.group(1).strip().decode("utf-8", "replace")[:80] if title else "",
             "server": (hdrs.get("server") or [""])[0]}
 
@@ -296,8 +305,57 @@ def ldap(host, port, timeout):
     return {"result_code": m.group(1)[0]}
 
 
+def redis(host, port, timeout):
+    """PING only: -NOAUTH means a password is required and would cross this plain TCP port."""
+    c = Conn(host, port, timeout)
+    try:
+        c.send(b"PING\r\n")
+        line = c.s.recv(512)
+    finally:
+        c.close()
+    if line.startswith(b"+PONG"):
+        return {"auth": "none"}
+    if line.startswith(b"-") and (b"NOAUTH" in line or b"Authentication required" in line):
+        return {"auth": "required"}
+    return None
+
+
+def mqtt(host, port, timeout):
+    """CONNECT without credentials (MQTT 3.1.1): CONNACK 4 / 5 means the broker wants a user name and password on this port."""
+    cid = b"cleartextaudit"
+    var = b"\x00\x04MQTT\x04\x02\x00\x1e" + struct.pack(">H", len(cid)) + cid
+    c = Conn(host, port, timeout)
+    try:
+        c.send(b"\x10" + bytes([len(var)]) + var)
+        resp = c.s.recv(16)
+        if len(resp) >= 4 and resp[0] == 0x20:
+            try:
+                c.send(b"\xe0\x00")                                  # DISCONNECT
+            except OSError:
+                pass
+    finally:
+        c.close()
+    if len(resp) < 4 or resp[0] != 0x20 or resp[1] != 2:
+        return None
+    return {"return_code": resp[3]}
+
+
 PROBES = {"telnet": telnet, "ftp": ftp, "smtp": smtp, "pop3": pop3, "imap": imap, "rexec": rservice, "rlogin": rservice, "rsh": rservice,
-          "http": http, "ldap": ldap}
+          "http": http, "ldap": ldap, "redis": redis, "mqtt": mqtt}
+
+
+def same_scheme_redirect(info: dict, host: str, port: int):
+    """The path of a 30x that stays on plain HTTP and on this host:port, else None."""
+    loc = info.get("location") or ""
+    if info.get("status") not in (301, 302, 303, 307, 308) or not loc:
+        return None
+    if loc.startswith("/") and not loc.startswith("//"):
+        return loc
+    m = re.match(r"http://([^/]+)(/.*)?$", loc, re.I)
+    same = {host.lower(), core.hostport(host, port).lower(), "%s:%d" % (host.lower(), port)}
+    if m and m.group(1).lower() in same:
+        return m.group(2) or "/"
+    return None
 
 
 def audit(target, args):
@@ -308,6 +366,12 @@ def audit(target, args):
     try:
         if proto == "http":
             info = http(host, port, args.timeout, args.path)
+            nxt = same_scheme_redirect(info, host, port) if info else None
+            if nxt:                                           # one hop on plain HTTP: / -> /login
+                info2 = http(host, port, args.timeout, nxt)
+                if info2 and info2["status"]:
+                    info2["redirected_from"] = args.path
+                    info, args = info2, argparse.Namespace(**dict(vars(args), path=nxt))
         else:
             info = PROBES[proto](host, port, args.timeout)
     except (OSError, IndexError, ValueError) as e:
@@ -390,12 +454,36 @@ def audit(target, args):
                 "unencrypted connection: the password is only base64-encoded." % (hp, args.path, basic[0][:80]), info,
                 "Serve the application over HTTPS only and redirect HTTP to HTTPS.")
         elif info["password_form"] and not info["location"].lower().startswith("https://"):
-            row["cleartext_login"] = "yes"
-            add("cleartext-http-form", "medium", "Login form served over plain HTTP", "%s%s serves a password field (%s) over HTTP: the "
-                "form posts the password in clear text." % (hp, args.path, info["title"] or "untitled"), info,
-                "Serve the login over HTTPS and redirect HTTP to HTTPS (with HSTS).")
+            if info.get("form_action", "").lower().startswith("https://"):
+                row["cleartext_login"] = "page only"
+                add("cleartext-http-form-page", "low", "Login page served over plain HTTP (posts to HTTPS)", "%s%s serves its login form "
+                    "(%s) over HTTP; the form posts to %s, but anyone on the path can rewrite the page and its target first."
+                    % (hp, args.path, info["title"] or "untitled", info["form_action"][:80]), info,
+                    "Serve the login page itself over HTTPS and redirect HTTP to HTTPS (with HSTS).")
+            else:
+                row["cleartext_login"] = "yes"
+                add("cleartext-http-form", "medium", "Login form served over plain HTTP", "%s%s serves a password field (%s) over HTTP: "
+                    "the form posts the password in clear text." % (hp, args.path, info["title"] or "untitled"), info,
+                    "Serve the login over HTTPS and redirect HTTP to HTTPS (with HSTS).")
         elif not info["status"]:
             return None
+    elif proto == "redis":
+        row["detail"] = "auth %s" % info["auth"]
+        if info["auth"] == "none":
+            return None                                       # no password at all: DBExposure's redis-no-auth
+        row["cleartext_login"] = "yes"
+        add("cleartext-redis", "medium", "Redis password sent without TLS", "%s requires AUTH on a plain TCP port: every client sends "
+            "the Redis password (and all data) in clear text." % hp, info,
+            "Enable TLS (tls-port, port 0) and use ACL users; restrict the port to application servers.")
+    elif proto == "mqtt":
+        rc = info["return_code"]
+        row["detail"] = "CONNACK %d" % rc
+        if rc not in (4, 5):
+            return None                                       # 0 = anonymous: MiddlewareExposure's mqtt-anonymous
+        row["cleartext_login"] = "yes"
+        add("cleartext-mqtt", "medium", "MQTT credentials sent without TLS", "%s wants a user name and password (CONNACK %d) on "
+            "plain MQTT: devices send them, and every message, in clear text." % (hp, rc), info,
+            "Use MQTT over TLS (8883) and close 1883, or limit it to an isolated device segment.")
     elif proto == "ldap":
         rc = info["result_code"]
         row["detail"] = "simple bind result %d" % rc

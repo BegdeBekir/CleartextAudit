@@ -314,3 +314,71 @@ def test_protocol_selection():
 def test_parser():
     a = cli.parser().parse_args(["10.0.0.1", "--protocol", "imap", "-p", "143"])
     assert a.protocol == "imap" and a.ports == [143] and a.connect_timeout == 1.5
+
+
+# --- final pass: Redis, MQTT, one same-scheme redirect, form posting to HTTPS ------------------------------------------
+
+def raw_server(answer):
+    def h(c, f, rec):
+        rec.append(c.recv(4096))
+        c.sendall(answer)
+    return h
+
+
+def test_redis_auth_required_and_open():
+    srv = Server(raw_server(b"-NOAUTH Authentication required.\r\n"))
+    try:
+        res = run(srv, "redis")
+        assert res[0][0]["cleartext_login"] == "yes" and "cleartext-redis" in checks(res)
+        assert srv.received[0] == b"PING\r\n"
+    finally:
+        srv.close()
+    srv = Server(raw_server(b"+PONG\r\n"))
+    try:
+        assert run(srv, "redis") is None
+    finally:
+        srv.close()
+
+
+def test_mqtt_credentials_required():
+    srv = Server(raw_server(bytes([0x20, 2, 0, 5])))
+    try:
+        res = run(srv, "mqtt")
+        assert res[0][0]["detail"] == "CONNACK 5" and "cleartext-mqtt" in checks(res)
+        assert srv.received[0][0] == 0x10 and b"MQTT" in srv.received[0]
+    finally:
+        srv.close()
+    srv = Server(raw_server(bytes([0x20, 2, 0, 0])))
+    try:
+        assert run(srv, "mqtt") is None
+    finally:
+        srv.close()
+
+
+def test_redirect_to_login_and_https_action():
+    login = b"<title>Login</title><form method=post action='https://sso.corp.local/auth'><input type=password name=p></form>"
+
+    def h(c, f, rec):
+        req = c.recv(4096)
+        rec.append(req)
+        if req.startswith(b"GET / "):
+            c.sendall(b"HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\n\r\n")
+        else:
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(login) + login)
+    srv = Server(h)
+    try:
+        res = run(srv, "http")
+        c = checks(res)
+        assert "cleartext-http-form-page" in c and "cleartext-http-form" not in c
+        assert res[0][0]["cleartext_login"] == "page only" and any(r.startswith(b"GET /login ") for r in srv.received)
+    finally:
+        srv.close()
+
+
+def test_same_scheme_redirect():
+    f = cli.same_scheme_redirect
+    assert f({"status": 302, "location": "/login"}, "10.0.0.5", 80) == "/login"
+    assert f({"status": 301, "location": "http://10.0.0.5:8080/x"}, "10.0.0.5", 8080) == "/x"
+    assert f({"status": 301, "location": "https://10.0.0.5/"}, "10.0.0.5", 80) is None
+    assert f({"status": 302, "location": "http://other/"}, "10.0.0.5", 80) is None
+    assert f({"status": 302, "location": "//evil/x"}, "10.0.0.5", 80) is None
