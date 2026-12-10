@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="735" height="708" viewBox="0 0 735 708" role="img" aria-label="cleartextaudit — network lab (Samba AD + services)">
+<rect width="735" height="708" rx="10" fill="#0d1117"/>
+<rect width="735" height="30" rx="10" fill="#161b22"/><rect y="20" width="735" height="10" fill="#161b22"/>
+<circle cx="18" cy="15" r="6" fill="#ff5f57"/><circle cx="38" cy="15" r="6" fill="#febc2e"/><circle cx="58" cy="15" r="6" fill="#28c840"/>
+<text x="367" y="19" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12">cleartextaudit — network lab (Samba AD + services)</text>
+<g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" xml:space="preserve" style="white-space:pre">
+<text x="20" y="62"><tspan fill="#3fb950" font-weight="bold">$ </tspan><tspan fill="#e6edf3">cleartextaudit --from scan.json</tspan></text>
+<text x="20" y="89"><tspan fill="#79c0ff" font-weight="bold">HOST         PORT   PROTOCOL  CLEARTEXT LOGIN  DETAIL</tspan></text>
+<text x="20" y="107"><tspan fill="#484f58">-----------  -----  --------  ---------------  -----------------------------------------</tspan></text>
+<text x="20" y="125"><tspan fill="#c9d1d9">10.77.0.10   389    ldap      yes              simple bind result 49</tspan></text>
+<text x="20" y="143"><tspan fill="#c9d1d9">10.77.0.10   3268   ldap      yes              simple bind result 49</tspan></text>
+<text x="20" y="161"><tspan fill="#c9d1d9">10.77.0.20   80     http      no               401 401 - Unauthorized</tspan></text>
+<text x="20" y="179"><tspan fill="#c9d1d9">10.77.0.20   4848   http      no               404</tspan></text>
+<text x="20" y="197"><tspan fill="#c9d1d9">10.77.0.20   5984   http      no               200</tspan></text>
+<text x="20" y="215"><tspan fill="#c9d1d9">10.77.0.20   7001   http      no               404</tspan></text>
+<text x="20" y="233"><tspan fill="#c9d1d9">10.77.0.20   8000   http      no               200 Index of /</tspan></text>
+<text x="20" y="251"><tspan fill="#c9d1d9">10.77.0.20   8080   http      no               404</tspan></text>
+<text x="20" y="269"><tspan fill="#c9d1d9">10.77.0.20   8081   http      no               404</tspan></text>
+<text x="20" y="287"><tspan fill="#c9d1d9">10.77.0.20   8086   http      no               404</tspan></text>
+<text x="20" y="305"><tspan fill="#c9d1d9">10.77.0.20   8088   http      no               404</tspan></text>
+<text x="20" y="323"><tspan fill="#c9d1d9">10.77.0.20   8123   http      no               200</tspan></text>
+<text x="20" y="341"><tspan fill="#c9d1d9">10.77.0.20   8161   http      no               404</tspan></text>
+<text x="20" y="359"><tspan fill="#484f58" font-style="italic">… 42 more row(s)</tspan></text>
+<text x="20" y="395"><tspan fill="#79c0ff" font-weight="bold">SEVERITY  TARGET            FINDING</tspan></text>
+<text x="20" y="413"><tspan fill="#484f58">--------  ----------------  ---------------------------------------------</tspan></text>
+<text x="20" y="431"><tspan fill="#ff9f43" font-weight="bold">HIGH</tspan><tspan fill="#c9d1d9">      10.77.0.100:23    Telnet enabled</tspan></text>
+<text x="20" y="449"><tspan fill="#ff9f43" font-weight="bold">HIGH</tspan><tspan fill="#c9d1d9">      10.77.0.50:23     Telnet enabled</tspan></text>
+<text x="20" y="467"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.10:389    LDAP simple binds accepted without TLS</tspan></text>
+<text x="20" y="485"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.10:3268   LDAP simple binds accepted without TLS</tspan></text>
+<text x="20" y="503"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.100:21    FTP without TLS</tspan></text>
+<text x="20" y="521"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.100:25    SMTP AUTH LOGIN/PLAIN offered before STARTTLS</tspan></text>
+<text x="20" y="539"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.100:143   IMAP accepts clear-text logins (no STARTTLS)</tspan></text>
+<text x="20" y="557"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.100:389   LDAP simple binds accepted without TLS</tspan></text>
+<text x="20" y="575"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.100:5985  HTTP Basic authentication over plain HTTP</tspan></text>
+<text x="20" y="593"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.21:25     SMTP AUTH LOGIN/PLAIN offered before STARTTLS</tspan></text>
+<text x="20" y="611"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.21:110    POP3 accepts clear-text logins (no STLS)</tspan></text>
+<text x="20" y="629"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.21:143    IMAP accepts clear-text logins (no STARTTLS)</tspan></text>
+<text x="20" y="647"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.31:6379   Redis password sent without TLS</tspan></text>
+<text x="20" y="665"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.50:21     FTP without TLS</tspan></text>
+<text x="20" y="683"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.50:8081   HTTP Basic authentication over plain HTTP</tspan></text>
+</g>
+</svg>

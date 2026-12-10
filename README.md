@@ -4,6 +4,10 @@
 
 **Find every service on the internal network that would accept a password in clear text — Telnet, rexec / rlogin / rsh, FTP without (or with optional) TLS, SMTP AUTH / POP3 / IMAP logins before STARTTLS, HTTP Basic and login forms on plain HTTP, LDAP simple binds without TLS — stopping before any credential is sent.**
 
+![CleartextAudit — a real run](docs/demo.svg)
+
+<sub>A real run, recorded for this README — where it ran is in the window title and under [Tested against](#tested-against).</sub>
+
 Redis (6379) gets a PING and MQTT (1883) a CONNECT without credentials; no password is ever sent. On HTTP, one redirect
 that stays on plain HTTP and the same host is followed (/ to /login), and a form whose action is an https:// URL is
 reported as a lower-severity page-only issue.
